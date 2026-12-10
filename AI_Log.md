@@ -198,3 +198,27 @@ A running record of how AI tools (Claude Code, Opus 5.5) were used on this case 
   - No tests in PR #2: by design, they are in PR #4.
 
 **Propagated up the stack** by merging, not rebasing, so no force-push: #2 → #3 → #4 → #5 and #6. There was one conflict, in `config/settings.py` on the fix branch, resolved in favour of the newer PR #2 version. Tests: 28 passed on PR #4, 30 passed on PR #6.
+
+---
+
+## Entry 6 — My review comment on PR #3
+
+**My prompt:**
+> I merged PR #2. I added a minor comment to PR #3. Fix it, then I'll merge.
+
+**My comment:** `MAX_BATCH_SIZE` "should be from .env with default 500 too".
+
+**Resolution:** `IMPORT_MAX_BATCH_SIZE` is now read from the environment in `config/settings.py` (default 500), and `services.MAX_BATCH_SIZE` takes its value from there. PR #3 was retargeted to `main`, since PR #2 is merged (with a merge commit, so the retarget was clean).
+
+**`/code-review high` on the change** found 8 issues:
+- *Fixed (caused by this change):*
+  - **Important:** an empty value crashed startup, and `0` gave 413 on every request. Now empty means 500, and a value below 1 raises `ImproperlyConfigured` at startup.
+  - **Important:** raising the limit could have no effect, because Django's `DATA_UPLOAD_MAX_MEMORY_SIZE` (2.5 MB) rejects the body before the 413 check runs. The body cap now grows with the limit (2 KB per record).
+- *Rejected:*
+  - The lock timeout giving an HTML 500, and the extra owner query: already fixed in PR #6.
+  - 415 and a too-large body not using the JSON envelope, and the missing trailing slash: already documented.
+  - `override_settings` not taking effect: the tests patch `services.MAX_BATCH_SIZE`, which works.
+  - A non-duplicate `IntegrityError` reported as a retryable 500: it was already there before this PR and cannot happen today. Added to "What next".
+- **Added test:** `test_batch_size_limit_is_configurable` (the limit is patched to 2: 3 records give 413, 2 give 207).
+
+**Propagated** by merging: #3 → #4 → #5 and #6, with no conflicts. Tests: 29 passed on PR #4, 31 passed on PR #6.
