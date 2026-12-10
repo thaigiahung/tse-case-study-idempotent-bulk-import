@@ -1,5 +1,6 @@
 import logging
 
+from django.conf import settings
 from django.db import DatabaseError, IntegrityError, transaction
 
 from .models import Client, Patient
@@ -7,7 +8,7 @@ from .serializers import ClientSerializer, PatientSerializer
 
 logger = logging.getLogger(__name__)
 
-MAX_BATCH_SIZE = 500
+MAX_BATCH_SIZE = settings.IMPORT_MAX_BATCH_SIZE  # env IMPORT_MAX_BATCH_SIZE, default 500
 
 # Fields that are part of the key / the owner lookup, not compared as data.
 _KEY_FIELDS = {"clinic_id", "source_id", "owner_source_id"}

@@ -13,6 +13,8 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 import os
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -29,6 +31,15 @@ SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "dev-only-insecure-key")
 DEBUG = os.environ.get("DJANGO_DEBUG", "1").lower() in {"1", "true", "yes", "on"}
 
 ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "127.0.0.1,localhost,[::1]").split(",")
+
+# Max records per bulk request; bigger requests get 413. Read once at startup.
+# Empty or unset means 500; a value below 1 stops startup (fail fast, not 413 on everything).
+IMPORT_MAX_BATCH_SIZE = int(os.environ.get("IMPORT_MAX_BATCH_SIZE") or 500)
+if IMPORT_MAX_BATCH_SIZE < 1:
+    raise ImproperlyConfigured("IMPORT_MAX_BATCH_SIZE must be at least 1.")
+# Django rejects bodies over 2.5 MB before our 413 check runs, so let the body cap
+# grow with the batch size (2 KB per record is generous for these records).
+DATA_UPLOAD_MAX_MEMORY_SIZE = max(2_621_440, IMPORT_MAX_BATCH_SIZE * 2048)
 
 
 # Application definition
