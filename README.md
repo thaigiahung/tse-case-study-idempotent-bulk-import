@@ -84,7 +84,7 @@ Response, `207 Multi-Status` (here: a second send where `C-1002` was edited):
 4. Owners are sent before their patients, in an earlier request. Otherwise the patient fails with 422 and can be resent.
 5. A patient's owner must belong to the same clinic as the patient.
 6. Keys are compared exactly (case-sensitive), after trimming whitespace.
-7. "Same data" means equal validated values: `""`, `null` and an omitted email are the same, an empty `date_of_birth` is no value, strings are trimmed.
+7. "Same data" means equal validated values: `""`, `null` and an omitted email are the same, an empty `date_of_birth` is no value, strings are trimmed (email is compared case-sensitively).
 
 ## Why this is correct, and how the tests prove it
 

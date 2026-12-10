@@ -84,8 +84,6 @@ A running record of how AI tools (Claude Code, Opus 5.5) were used on this case 
 
 ---
 
----
-
 ## Entry 3 — Commit the plan, then build with parallel Sonnet subagents
 
 **My prompt:**
