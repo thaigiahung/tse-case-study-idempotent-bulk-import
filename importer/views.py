@@ -1,9 +1,14 @@
+import logging
+
+from django.db import OperationalError
 from rest_framework import status
 from rest_framework.exceptions import ParseError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import services
+
+logger = logging.getLogger(__name__)
 
 
 def _bulk_import(request, import_fn):
@@ -26,7 +31,21 @@ def _bulk_import(request, import_fn):
             status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
         )
 
-    results = import_fn(records)
+    try:
+        results = import_fn(records)
+    except OperationalError:
+        # Only OperationalError (e.g. SQLite "database is locked" after the
+        # timeout), not DatabaseError: that would also hide real bugs such as
+        # IntegrityError as "busy". The batch transaction rolled back, so
+        # nothing was saved and the caller can safely resend (spec section 5).
+        logger.exception("Bulk import failed at the database level")
+        response = Response(
+            {"error": {"code": "database_busy",
+                       "message": "Nothing was saved. Safe to resend the whole batch."}},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+        response["Retry-After"] = "5"
+        return response
     count = lambda s: sum(1 for r in results if r["status"] == s)  # noqa: E731
     summary = {
         "total": len(results),
