@@ -222,3 +222,18 @@ A running record of how AI tools (Claude Code, Opus 5.5) were used on this case 
 - **Added test:** `test_batch_size_limit_is_configurable` (the limit is patched to 2: 3 records give 413, 2 give 207).
 
 **Propagated** by merging: #3 → #4 → #5 and #6, with no conflicts. Tests: 29 passed on PR #4, 31 passed on PR #6.
+
+---
+
+## Entry 7 — Is `/bulk` in the URL RESTful?
+
+**My prompt:**
+> Does having "/bulk" in the URL follow REST API best practice?
+
+**AI answer:** not strictly. In REST a URL names a resource, and `bulk` describes the call, not a resource. It is a common, pragmatic convention (Elasticsearch `_bulk`, Microsoft Graph `$batch`). The alternatives:
+- **(B)** POST an array to the collection: `POST /api/clients`.
+- **(C)** Model the import as a resource: `POST /api/client-imports`, then `GET /api/client-imports/{id}`. This is the most RESTful, and it fits progress reporting.
+
+A per-record idempotent `PUT` would be too slow for migration runs.
+
+**My decision:** keep `/bulk` for this submission. Renaming now would mean changing tests and docs after PRs #2–#4 were merged, for a cosmetic gain. The README now explains the choice under design decisions and lists option C under "What I would do next".
