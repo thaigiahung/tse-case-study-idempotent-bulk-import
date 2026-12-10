@@ -80,7 +80,7 @@ def _import_batch(model, serializer_cls, records, resolve_owner=None):
                 # abort the outer transaction (it would on PostgreSQL).
                 # Echo the trimmed (validated) keys, as that is the stored identity.
                 with transaction.atomic():
-                    results[i] = _import_one(model, i, data, data, resolve_owner)
+                    results[i] = _import_one(model, i, data, resolve_owner)
             except DatabaseError:
                 logger.exception("Unexpected DB error importing record %s", i)
                 results[i] = _failed(
@@ -89,14 +89,14 @@ def _import_batch(model, serializer_cls, records, resolve_owner=None):
     return results
 
 
-def _import_one(model, index, record, data, resolve_owner):
+def _import_one(model, index, data, resolve_owner):
     values = {k: v for k, v in data.items() if k not in _KEY_FIELDS}
     owner = None
     if resolve_owner:
         owner = resolve_owner(data)
         if owner is None:
             return _failed(
-                index, record, "owner_not_found", 422,
+                index, data, "owner_not_found", 422,
                 "No client with this owner_source_id in this clinic.",
             )
         values["owner"] = owner
@@ -111,7 +111,7 @@ def _import_one(model, index, record, data, resolve_owner):
             # unusable (TransactionManagementError) for the following records.
             with transaction.atomic():
                 obj = model.objects.create(clinic_id=clinic_id, source_id=source_id, **values)
-            return _result(index, record, "created", 201, obj.id)
+            return _result(index, data, "created", 201, obj.id)
         except IntegrityError:
             # Lost a race with another writer. Re-fetch directly (not via
             # find_existing) and treat as a duplicate only if the row is there.
@@ -121,16 +121,15 @@ def _import_one(model, index, record, data, resolve_owner):
 
     # Same key already stored: identical validated data -> existed, else conflict.
     # Never overwrite (the record may have been edited in Provet).
-    differing = [f for f, v in values.items() if getattr(existing, f) != v]
+    # "owner" is compared by id below (avoids loading the owner row).
+    differing = [f for f, v in values.items() if f != "owner" and getattr(existing, f) != v]
     if owner is not None:
-        # "owner" compares objects; report it under the API's field name.
-        differing = [f for f in differing if f != "owner"]
         if existing.owner_id != owner.id:
             differing.append("owner_source_id")
     if not differing:
-        return _result(index, record, "existed", 200, existing.id)
+        return _result(index, data, "existed", 200, existing.id)
     return _failed(
-        index, record, "conflict", 409,
+        index, data, "conflict", 409,
         "Record already exists with different data.",
         obj_id=existing.id, fields=sorted(differing),
     )

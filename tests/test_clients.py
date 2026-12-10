@@ -1,10 +1,25 @@
 """Client import: happy path, validation, envelope errors, clinic scoping."""
 import pytest
+from django.db import OperationalError
 
 from importer.models import Client
 from importer.services import MAX_BATCH_SIZE
 
 pytestmark = pytest.mark.django_db
+
+
+def test_database_busy_returns_503_json(api, monkeypatch, make_client):
+    """Whole-batch DB failure (e.g. lock timeout): 503 + Retry-After, nothing saved."""
+    def locked(records):
+        raise OperationalError("database is locked")
+
+    monkeypatch.setattr("importer.services.import_clients", locked)
+    response = api.post("/api/clients/bulk", {"records": [make_client("C-1")]}, format="json")
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "database_busy"
+    assert response["Retry-After"] == "5"
+    assert Client.objects.count() == 0
 
 
 def test_new_clients_are_created_in_request_order(post_clients, make_client):

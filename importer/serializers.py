@@ -25,8 +25,16 @@ class ClientSerializer(RecordSerializer):
         return value or None
 
 
+class BlankableDateField(serializers.DateField):
+    def to_internal_value(self, value):
+        # "" means no date (legacy exports contain empty strings); store/compare as None.
+        if value == "":
+            return None
+        return super().to_internal_value(value)
+
+
 class PatientSerializer(RecordSerializer):
     name = serializers.CharField(max_length=255)
     species = serializers.CharField(max_length=100)
-    date_of_birth = serializers.DateField(required=False, default=None, allow_null=True)
+    date_of_birth = BlankableDateField(required=False, default=None, allow_null=True)
     owner_source_id = serializers.CharField(max_length=255)

@@ -6,6 +6,19 @@ from importer.models import Client, Patient
 pytestmark = pytest.mark.django_db
 
 
+def test_blank_date_of_birth_is_null_and_resend_is_existed(post_clients, post_patients, make_client, make_patient):
+    """Blank "" date_of_birth normalises to None; resend with the date omitted is `existed`."""
+    post_clients([make_client("C-1")])
+    first = post_patients([make_patient("P-1", owner_source_id="C-1", date_of_birth="")])
+    assert first.json()["results"][0]["status_code"] == 201
+    assert Patient.objects.get(source_id="P-1").date_of_birth is None
+
+    record = make_patient("P-1", owner_source_id="C-1")
+    record.pop("date_of_birth")
+    second = post_patients([record])
+    assert second.json()["results"][0]["status"] == "existed"
+
+
 def test_missing_owner_fails_only_that_record(post_clients, post_patients, make_client, make_patient):
     """T4: unknown owner -> 422 owner_not_found; others 201 with the right owner FK."""
     owner_id = post_clients([make_client("C-1")]).json()["results"][0]["id"]
