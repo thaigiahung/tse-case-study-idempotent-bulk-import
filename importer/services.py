@@ -76,13 +76,15 @@ def _import_batch(model, serializer_cls, records, resolve_owner=None):
     with transaction.atomic():
         for i, record, data in valid:
             try:
-                results[i] = _import_one(
-                    model, i, record, data, resolve_owner
-                )
+                # Per-record savepoint: a DB error on this record must not
+                # abort the outer transaction (it would on PostgreSQL).
+                # Echo the trimmed (validated) keys, as that is the stored identity.
+                with transaction.atomic():
+                    results[i] = _import_one(model, i, data, data, resolve_owner)
             except DatabaseError:
                 logger.exception("Unexpected DB error importing record %s", i)
                 results[i] = _failed(
-                    i, record, "internal_error", 500, "Unexpected error, safe to retry."
+                    i, data, "internal_error", 500, "Unexpected error, safe to retry."
                 )
     return results
 

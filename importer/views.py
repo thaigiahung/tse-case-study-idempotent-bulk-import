@@ -1,4 +1,5 @@
 from rest_framework import status
+from rest_framework.exceptions import ParseError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -7,7 +8,10 @@ from . import services
 
 def _bulk_import(request, import_fn):
     # Envelope checks: reject the whole request, nothing is processed.
-    body = request.data
+    try:
+        body = request.data
+    except ParseError:
+        body = None  # malformed JSON: same 400 as any other bad envelope
     records = body.get("records") if isinstance(body, dict) else None
     if not isinstance(records, list) or not records:
         return Response(
