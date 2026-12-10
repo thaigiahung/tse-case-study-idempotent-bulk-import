@@ -3,7 +3,7 @@ from django.db import models
 
 class Client(models.Model):
     # Identity is (clinic_id, source_id): source ids are only unique per clinic.
-    clinic_id = models.CharField(max_length=64)
+    clinic_id = models.CharField(max_length=255)  # format unknown: same room as source_id
     source_id = models.CharField(max_length=255)
     first_name = models.CharField(max_length=255)
     last_name = models.CharField(max_length=255)
@@ -22,7 +22,7 @@ class Client(models.Model):
 
 
 class Patient(models.Model):
-    clinic_id = models.CharField(max_length=64)
+    clinic_id = models.CharField(max_length=255)  # format unknown: same room as source_id
     source_id = models.CharField(max_length=255)
     name = models.CharField(max_length=255)
     species = models.CharField(max_length=100)
