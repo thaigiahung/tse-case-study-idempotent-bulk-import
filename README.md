@@ -62,7 +62,7 @@ Response, `207 Multi-Status` (here: a second send where `C-1002` was edited):
 | 422 | `failed` / `owner_not_found` | Patient only: no client with that `owner_source_id` in the patient's clinic. |
 | 500 | `failed` / `internal_error` | Unexpected DB error on this record. Safe to retry. |
 
-**Request-level codes:** `207` batch processed (read each record's code). `400` malformed body (invalid JSON, `records` missing, not a list, or empty). `413` more than 500 records. `503` `{"error": {"code": "database_busy", ...}}` with `Retry-After: 5`: the whole batch failed (for example a SQLite lock timeout), nothing was saved. For 400 and 413 nothing is processed either.
+**Request-level codes:** `207` batch processed (read each record's code). `400` malformed body (invalid JSON, `records` missing, not a list, or empty). `413` more than 500 records. `503` `{"error": {"code": "database_busy", ...}}` with `Retry-After: 5`: the whole batch failed (for example a SQLite lock timeout), nothing was saved. For 400 and 413 nothing is processed either. Send `Content-Type: application/json`: any other content type is rejected by DRF with `415` and its default `{"detail": ...}` body, not the envelope above.
 
 **Retry rule for the tool:** on a network error or a 5xx, resend the whole batch. Inside a 207, resend records with 500. Records with 400, 409 and 422 need a fix or a human decision, because resending them unchanged gives the same answer.
 

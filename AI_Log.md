@@ -152,3 +152,21 @@ A running record of how AI tools (Claude Code, Opus 5.5) were used on this case 
 **Decision:** fix the lock-timeout response, so the tool gets a JSON 503 with `Retry-After` instead of Django's HTML page. Accept an empty `date_of_birth` as None, consistent with `email`. Include the three cleanups. Two Sonnet agents run in parallel:
 - **Agent D (fixes):** PR `fix/review-findings`, into PR #4.
 - **Agent E (README + AI log):** PR `docs/readme`, into PR #4.
+
+**Agent E, README: PR #5** (`docs/readme` into PR #4).
+- It ran the README commands on a fresh venv: install and migrate worked, the tests gave 28 passed, `runserver` started and one POST returned 207.
+- `/code-review high`:
+  - *Fixed:* a duplicate separator in this log, and assumption A7 now says email is compared case-sensitively.
+  - *Left:* the README claimed every malformed body gets the 400 envelope, but a non-JSON `Content-Type` gets DRF's 415. The orchestrator fixed that line in the README.
+
+**Agent D, fixes: PR #6** (`fix/review-findings` into PR #4). 30 passed in each of 3 runs.
+- A lock timeout now returns a JSON 503 `database_busy` with `Retry-After: 5`, and there is a test for it. The view catches `OperationalError` rather than `DatabaseError`, so a real bug such as an `IntegrityError` is not reported as "busy".
+- An empty `date_of_birth` (`""`) is now None (`BlankableDateField`), with a test.
+- The redundant parameter is gone, and the owner is compared by `owner_id` (no extra query).
+- `SECRET_KEY` and `DEBUG` come from environment variables, with dev defaults.
+- `/code-review high` found 6 issues, none caused by this diff. All were rejected to keep the change in scope; the notable ones are kept for "next steps" or the interview:
+  - `ALLOWED_HOSTS=[]` breaks `DEBUG=0` (next: read it from the environment).
+  - A mid-batch `OperationalError` per record becomes a 500 `internal_error` inside the 207.
+  - 415 and a too-large body skip the JSON envelope.
+  - Two savepoints per record.
+  - Email is compared case-sensitively.
