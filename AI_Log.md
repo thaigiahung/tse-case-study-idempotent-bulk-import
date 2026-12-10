@@ -83,3 +83,142 @@ A running record of how AI tools (Claude Code, Opus 5.5) were used on this case 
 - New SHOULD test T16: two concurrent requests with different data for the same key give exactly one 201 and one 409.
 
 ---
+
+## Entry 3 — Commit the plan, then build with parallel Sonnet subagents
+
+**My prompt:**
+> Commit and push everything before starting. Then use subagents with the Sonnet 5.5 model to implement. We can use several subagents, each taking its own task, if the tasks are independent.
+
+**What the AI did:**
+- Committed and pushed the design docs and this log to `main` (`5272c3f`).
+- Split the work so the agents could run in parallel. The build is a chain (scaffold → models → service → API), but the tests and the Part 2 reply do not depend on the code, so a fixed **contract** lets them start at the same time.
+  - **Agent A (core, Sonnet):** two stacked PRs. PR1 `feat/scaffold-models` (into main): scaffold, settings, models, migration, serializers. PR2 `feat/import-api` (into PR1): service and views.
+  - **Agent B (tests, Sonnet, separate worktree):** writes the tests **from the spec, not from A's code**, so they check the code independently. It does not change implementation code or weaken a test to make it pass; it reports implementation bugs instead. It runs the tests once A's branch exists, then PR3 `test/import-tests` (into PR2).
+  - **Agent C (Part 2, Sonnet, separate worktree):** `docs/part2-reply.md`, PR4 `docs/part2-reply` (into main).
+- **The contract:**
+  - module and URL names
+  - the result JSON
+  - a `find_existing()` hook that the deterministic race test (T13) can monkeypatch
+  - the rule that the re-fetch after an `IntegrityError` does not use that hook
+- **Each PR follows the D5 workflow:** commit, run `/code-review high`, fix the findings, then push and open the PR. The agents don't merge.
+- The agents don't edit AI_Log.md. They report their code-review findings to me, and I log them here, so the branches don't conflict.
+
+**Agent results / code-review findings:**
+
+**Agent C, Part 2 reply: PR #1** (`docs/part2-reply`, 369 words). `/code-review high` found 5 issues, all fixed:
+- *Important:* the reply said "the email service ignores repeats" as a fact. It now says each task has a unique id, that we need the email service to ignore repeats, and that we will confirm this with them.
+- *Important:* the reply presented the design as if it were built. The "described, not built" note moved to the opening paragraph.
+- *Nit:* "a rerun never sends a second email" contradicted the rare double-send caveat. It now says a rerun "does not by itself cause" a second email.
+- *Nit:* the codes 201, 200 and 409 are now called record codes inside the usual batch response (HTTP 207).
+- *Nit:* "flagged for a person" now names an owner (our team) and how it is recovered (we resend it from our side).
+
+**Agent B, tests (written before the implementation existed):** commit `abe5728` on `test/import-tests`, not pushed yet. Covers all 10 MUST tests (T1–T4, T7, T8, T10, T11, T13, T14) and all 4 SHOULD tests (T6, T12, T15, T16). It added a few extras: the email `""` vs omitted case (A7), a T14 change to several fields, a T7 variant for patients, and a bad-date check.
+- The concurrency tests use 8 threads with a barrier, 5 iterations with 4 keys per batch, and close each thread's DB connection.
+- Assumptions it stated: every bad envelope (null, string or dict `records`) gives 400; `fields` names are sorted; T13 patches the pre-select for the whole request.
+
+**Agent A, core: PR #2** (`feat/scaffold-models` into main) and **PR #3** (`feat/import-api` into PR #2). It reported no deviations from the contract.
+- `/code-review high` on PR #2:
+  - *Fixed:* an omitted optional field behaved differently from `null` or `""`. Omitted fields now default to None.
+  - *Rejected, with reasons:* auth and settings hardening (out of scope), the limits of SQLite IMMEDIATE (a spec decision), future dates of birth (not in the spec), splitting `requirements.txt` (fixed by the contract), missing tests (owned by Agent B).
+- `/code-review high` on PR #3:
+  - *Fixed:* each record now runs inside its own savepoint. Without it, a DB error outside the INSERT would abort the outer transaction on Postgres.
+  - *Fixed:* results now echo the trimmed keys.
+  - *Fixed:* malformed JSON now returns 400 in the same `{"error": ...}` shape.
+  - *Rejected:* returning 503 on a lock timeout, auth, and a body-size limit (all out of scope).
+- Smoke test against a real `runserver`: 201 then 200 with the same ids; 409 with the changed fields; 422 for a missing owner; 413 for a batch that is too large; 8 threads posting the same 200-record batch gave exactly one row per key, every thread saw the same ids, and there were no "database is locked" errors.
+- Behaviour to note: a resend that **omits** `email` for a client stored with an email gives 409 (omitted means None, and None differs from the stored email).
+
+**Agent B, tests: PR #4** (`test/import-tests` into PR #3).
+- It rebased onto A's branch and **every test passed on the first run, with no test changes**: 26 passed in each of 3 runs, and the concurrency tests did not flake. Written from the spec alone, the tests matched A's code from the start.
+- `/code-review high` on the tests:
+  - *Fixed:* added tests for a malformed JSON body and a non-object record.
+  - *Fixed:* in the concurrency helper, a failing worker now calls `barrier.abort()`, so the real error is reported instead of 8 timeouts.
+  - Result: 28 passed. I re-ran the suite myself: 28 passed in 4.42s.
+  - *Rejected:* a test for the DB-error 500 path, and a race test for patients.
+- Implementation issues B found (it did not touch the implementation):
+  - **Important:** a SQLite lock timeout on the outer transaction is not caught. The tool would get Django's HTML 500 page instead of the retryable JSON 500/503 that the spec promises.
+  - *Open question:* an empty `date_of_birth` (`""`) is rejected with 400, while an empty `email` is accepted as None.
+  - *Nits:* an extra owner query per existing patient; the redundant `record`/`data` argument; hard-coded `SECRET_KEY` and `DEBUG=True`.
+
+**Orchestrator's own check:** I re-ran the suite (28 passed) and read `importer/services.py` myself. It matches the spec. I found the same two cleanups as the review: `data` is passed twice, and the owner check costs an extra query.
+
+---
+
+## Entry 4 — Fix the review findings and draft the README
+
+**My prompt:**
+> Yes, fix both and draft the README in parallel.
+
+**Decision:** fix the lock-timeout response, so the tool gets a JSON 503 with `Retry-After` instead of Django's HTML page. Accept an empty `date_of_birth` as None, consistent with `email`. Include the three cleanups. Two Sonnet agents run in parallel:
+- **Agent D (fixes):** PR `fix/review-findings`, into PR #4.
+- **Agent E (README + AI log):** PR `docs/readme`, into PR #4.
+
+**Agent E, README: PR #5** (`docs/readme` into PR #4).
+- It ran the README commands on a fresh venv: install and migrate worked, the tests gave 28 passed, `runserver` started and one POST returned 207.
+- `/code-review high`:
+  - *Fixed:* a duplicate separator in this log, and assumption A7 now says email is compared case-sensitively.
+  - *Left:* the README claimed every malformed body gets the 400 envelope, but a non-JSON `Content-Type` gets DRF's 415. The orchestrator fixed that line in the README.
+
+**Agent D, fixes: PR #6** (`fix/review-findings` into PR #4). 30 passed in each of 3 runs.
+- A lock timeout now returns a JSON 503 `database_busy` with `Retry-After: 5`, and there is a test for it. The view catches `OperationalError` rather than `DatabaseError`, so a real bug such as an `IntegrityError` is not reported as "busy".
+- An empty `date_of_birth` (`""`) is now None (`BlankableDateField`), with a test.
+- The redundant parameter is gone, and the owner is compared by `owner_id` (no extra query).
+- `SECRET_KEY` and `DEBUG` come from environment variables, with dev defaults.
+- `/code-review high` found 6 issues, none caused by this diff. All were rejected to keep the change in scope; the notable ones are kept for "next steps" or the interview:
+  - `ALLOWED_HOSTS=[]` breaks `DEBUG=0` (next: read it from the environment).
+  - A mid-batch `OperationalError` per record becomes a 500 `internal_error` inside the 207.
+  - 415 and a too-large body skip the JSON envelope.
+  - Two savepoints per record.
+  - Email is compared case-sensitively.
+
+---
+
+## Entry 5 — My review comments on PR #2
+
+**My prompt:**
+> I added comments to PR #2. Check and resolve them.
+
+**My comments and how they were resolved:**
+| My comment | Resolution |
+|---|---|
+| `SECRET_KEY` should live in a `.env`, not in the code. If keeping it is more convenient, note it in "What next". | Moved into PR #2: `SECRET_KEY`, `DEBUG` and `ALLOWED_HOSTS` now come from `DJANGO_*` environment variables, with dev-only defaults so the README commands still need no setup. "What next" now covers a `.env` file or secrets manager, removing the fallback key, and refusing to start without it. |
+| Why limit `clinic_id` to 64 characters? We don't know its length. Use 255 to avoid a later migration. | Agreed. `clinic_id` is now 255 in both models and the serializer. The initial migration was regenerated in place, since it has not been applied anywhere outside local dev. |
+| Is `validate_email` needed when the field already has `default=None, allow_null=True, allow_blank=True`? | **Yes, it is needed. I checked before answering:** with `allow_blank=True`, DRF keeps `""` as `""`, and `default=None` only covers an omitted key. With the hook removed, 2 tests fail, because a resend with `""` vs an omitted email becomes a 409. The hook stays, with a comment explaining why. |
+
+**`/code-review high` on the fix** found 8 issues:
+- *Fixed:*
+  - **Important:** with `DJANGO_DEBUG=0`, the empty `ALLOWED_HOSTS` rejects every request. It now comes from `DJANGO_ALLOWED_HOSTS`.
+  - **Important:** `clinic_id` was 255 long but still limited to `[A-Za-z0-9_-]`, which contradicts "opaque id" (`kettu.espoo` would fail). It is now a plain `CharField(max_length=255)`.
+  - *Nit:* `DJANGO_DEBUG=true` turned debug off; it now accepts 1, true, yes and on.
+- *Rejected:*
+  - Dev defaults that fail open: accepted for convenience, as my comment allowed, and noted in "What next".
+  - The empty `date_of_birth`: already fixed in PR #6.
+  - Editing the migration in place: no shared DB has applied it; the stale local `db.sqlite3` was deleted.
+  - Same-clinic owner not enforced in the DB: the service enforces it; added to "What next".
+  - No tests in PR #2: by design, they are in PR #4.
+
+**Propagated up the stack** by merging, not rebasing, so no force-push: #2 → #3 → #4 → #5 and #6. There was one conflict, in `config/settings.py` on the fix branch, resolved in favour of the newer PR #2 version. Tests: 28 passed on PR #4, 30 passed on PR #6.
+
+---
+
+## Entry 6 — My review comment on PR #3
+
+**My prompt:**
+> I merged PR #2. I added a minor comment to PR #3. Fix it, then I'll merge.
+
+**My comment:** `MAX_BATCH_SIZE` "should be from .env with default 500 too".
+
+**Resolution:** `IMPORT_MAX_BATCH_SIZE` is now read from the environment in `config/settings.py` (default 500), and `services.MAX_BATCH_SIZE` takes its value from there. PR #3 was retargeted to `main`, since PR #2 is merged (with a merge commit, so the retarget was clean).
+
+**`/code-review high` on the change** found 8 issues:
+- *Fixed (caused by this change):*
+  - **Important:** an empty value crashed startup, and `0` gave 413 on every request. Now empty means 500, and a value below 1 raises `ImproperlyConfigured` at startup.
+  - **Important:** raising the limit could have no effect, because Django's `DATA_UPLOAD_MAX_MEMORY_SIZE` (2.5 MB) rejects the body before the 413 check runs. The body cap now grows with the limit (2 KB per record).
+- *Rejected:*
+  - The lock timeout giving an HTML 500, and the extra owner query: already fixed in PR #6.
+  - 415 and a too-large body not using the JSON envelope, and the missing trailing slash: already documented.
+  - `override_settings` not taking effect: the tests patch `services.MAX_BATCH_SIZE`, which works.
+  - A non-duplicate `IntegrityError` reported as a retryable 500: it was already there before this PR and cannot happen today. Added to "What next".
+- **Added test:** `test_batch_size_limit_is_configurable` (the limit is patched to 2: 3 records give 413, 2 give 207).
+
+**Propagated** by merging: #3 → #4 → #5 and #6, with no conflicts. Tests: 29 passed on PR #4, 31 passed on PR #6.
