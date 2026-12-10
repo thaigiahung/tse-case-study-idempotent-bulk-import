@@ -170,3 +170,31 @@ A running record of how AI tools (Claude Code, Opus 5.5) were used on this case 
   - 415 and a too-large body skip the JSON envelope.
   - Two savepoints per record.
   - Email is compared case-sensitively.
+
+---
+
+## Entry 5 — My review comments on PR #2
+
+**My prompt:**
+> I added comments to PR #2. Check and resolve them.
+
+**My comments and how they were resolved:**
+| My comment | Resolution |
+|---|---|
+| `SECRET_KEY` should live in a `.env`, not in the code. If keeping it is more convenient, note it in "What next". | Moved into PR #2: `SECRET_KEY`, `DEBUG` and `ALLOWED_HOSTS` now come from `DJANGO_*` environment variables, with dev-only defaults so the README commands still need no setup. "What next" now covers a `.env` file or secrets manager, removing the fallback key, and refusing to start without it. |
+| Why limit `clinic_id` to 64 characters? We don't know its length. Use 255 to avoid a later migration. | Agreed. `clinic_id` is now 255 in both models and the serializer. The initial migration was regenerated in place, since it has not been applied anywhere outside local dev. |
+| Is `validate_email` needed when the field already has `default=None, allow_null=True, allow_blank=True`? | **Yes, it is needed. I checked before answering:** with `allow_blank=True`, DRF keeps `""` as `""`, and `default=None` only covers an omitted key. With the hook removed, 2 tests fail, because a resend with `""` vs an omitted email becomes a 409. The hook stays, with a comment explaining why. |
+
+**`/code-review high` on the fix** found 8 issues:
+- *Fixed:*
+  - **Important:** with `DJANGO_DEBUG=0`, the empty `ALLOWED_HOSTS` rejects every request. It now comes from `DJANGO_ALLOWED_HOSTS`.
+  - **Important:** `clinic_id` was 255 long but still limited to `[A-Za-z0-9_-]`, which contradicts "opaque id" (`kettu.espoo` would fail). It is now a plain `CharField(max_length=255)`.
+  - *Nit:* `DJANGO_DEBUG=true` turned debug off; it now accepts 1, true, yes and on.
+- *Rejected:*
+  - Dev defaults that fail open: accepted for convenience, as my comment allowed, and noted in "What next".
+  - The empty `date_of_birth`: already fixed in PR #6.
+  - Editing the migration in place: no shared DB has applied it; the stale local `db.sqlite3` was deleted.
+  - Same-clinic owner not enforced in the DB: the service enforces it; added to "What next".
+  - No tests in PR #2: by design, they are in PR #4.
+
+**Propagated up the stack** by merging, not rebasing, so no force-push: #2 → #3 → #4 → #5 and #6. There was one conflict, in `config/settings.py` on the fix branch, resolved in favour of the newer PR #2 version. Tests: 28 passed on PR #4, 30 passed on PR #6.

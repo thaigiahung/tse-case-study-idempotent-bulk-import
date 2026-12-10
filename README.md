@@ -74,12 +74,12 @@ Response, `207 Multi-Status` (here: a second send where `C-1002` was edited):
 - **Changed data on resend is a `409 conflict`, never an overwrite.** We cannot tell "the legacy system has a newer value" from "a nurse corrected this record in Provet yesterday". Silently overwriting the second case would corrupt live data, which is worse than reporting it. The cost: a legitimate delta also comes back as 409. This is an open question for the migration team (see next steps).
 - **`clinic_id` per record, not in the URL.** One batch can carry several clinics, so the tool needs no per-clinic splitting.
 - **207 with a code per record.** A top-level 200 over hidden failures is confusing. Every processed batch is 207, so the tool parses one shape.
-- **SQLite, with production on PostgreSQL.** SQLite needs no setup for a reviewer. The constraints and code are the same on PostgreSQL. SQLite allows one writer at a time, and Django's default transactions fail instantly with "database is locked". Settings therefore use `transaction_mode: IMMEDIATE` and `timeout: 20`, so concurrent requests queue instead. If the wait still times out, the tool gets the 503 above. `SECRET_KEY` and `DEBUG` come from `DJANGO_SECRET_KEY` and `DJANGO_DEBUG` (dev defaults), so nothing needs setting to run locally.
+- **SQLite, with production on PostgreSQL.** SQLite needs no setup for a reviewer. The constraints and code are the same on PostgreSQL. SQLite allows one writer at a time, and Django's default transactions fail instantly with "database is locked". Settings therefore use `transaction_mode: IMMEDIATE` and `timeout: 20`, so concurrent requests queue instead. If the wait still times out, the tool gets the 503 above. `SECRET_KEY`, `DEBUG` and `ALLOWED_HOSTS` come from `DJANGO_SECRET_KEY`, `DJANGO_DEBUG` and `DJANGO_ALLOWED_HOSTS`, with dev defaults, so nothing needs setting to run locally.
 
 ## Assumptions
 
 1. `source_id` is unique per clinic, not globally (46 clinics, separate legacy databases).
-2. `clinic_id` is required in every record (an opaque string). There is no Clinic table and no authentication.
+2. `clinic_id` is required in every record: an opaque string of up to 255 characters, with no format imposed (we don't know the clinics' id format). There is no Clinic table and no authentication.
 3. Resending different data is a conflict, not an update (open question, see above).
 4. Owners are sent before their patients, in an earlier request. Otherwise the patient fails with 422 and can be resent.
 5. A patient's owner must belong to the same clinic as the patient.
@@ -116,6 +116,8 @@ The reply to the Data Migration team about the welcome-email call is in [`docs/p
 - **Authentication:** derive the allowed clinics from the migration credential instead of trusting `clinic_id`.
 - **Fewer queries per batch:** prefetch existing rows and owners for the whole batch (one SELECT per record today, fine for 500).
 - **More tests and CI:** a multi-process test over real HTTP, and a GitHub Actions matrix (Windows, macOS, Linux; Python 3.10 to 3.13) running the README commands.
+- **Secrets and production settings:** load them from a `.env` file or a secrets manager, remove the dev fallback `SECRET_KEY`, and refuse to start when it is missing with `DEBUG` off. The dev defaults are there only so the README commands work with no setup.
+- **Same-clinic owner in the database:** the service only links a patient to an owner in the same clinic, but the schema does not enforce it. Add a check (or a composite foreign key on `(clinic_id, source_id)`) so no other code path can link across clinics.
 - **Operability:** structured logs with a request id and per-batch counts, and metrics for `failed` and `internal_error` rates.
 
 ## How I used AI tools, and what I had to correct
@@ -128,6 +130,7 @@ Full log with prompts and decisions: [`AI_Log.md`](AI_Log.md). Design and review
 - **I replaced a top-level 200 with 207 and a status code per record**, so failures are not hidden under a success code.
 - **The Engineering Manager cut over-engineering from the plan:** a custom `serve` command, `select_for_update`, sorting of keys, a health endpoint, and 16 tests down to 9 must-have ones. Those became next steps.
 - **Code review changed the code:** a per-record savepoint (a DB error outside the INSERT would have aborted the whole transaction on PostgreSQL); omitted optional fields now equal `null` and `""`; malformed JSON returns the same JSON error envelope; trimmed keys are echoed back.
-- **The tests found a real gap:** a SQLite lock timeout returned Django's HTML 500 page. It is now a JSON 503 with `Retry-After`. I also made an empty `date_of_birth` mean "no value", like email, and moved `SECRET_KEY` and `DEBUG` to environment variables.
+- **Code review of the tests found a real gap:** a SQLite lock timeout returned Django's HTML 500 page. It is now a JSON 503 with `Retry-After`. I also made an empty `date_of_birth` mean "no value", like email, and moved `SECRET_KEY` and `DEBUG` to environment variables.
 - **The Part 2 draft overstated its guarantees.** Review made it say the design is described and not built, that a rare double send is possible, and that the email service must ignore repeated ids, which we still have to confirm.
+- **My own review of PR #2:** I asked for `clinic_id` to allow 255 characters (we don't know its format), and for `SECRET_KEY` to come out of the code. I also questioned whether the email `""`-to-`None` hook was needed. It was: without it, 2 tests fail, because DRF keeps `""` as `""` when `allow_blank=True`. Code review of that fix also made `clinic_id` free-form, read `ALLOWED_HOSTS` from the environment, and accept `DJANGO_DEBUG=true`.
 - I re-ran the test suite and the README commands myself on a fresh virtual environment, and read the service code against the spec.
