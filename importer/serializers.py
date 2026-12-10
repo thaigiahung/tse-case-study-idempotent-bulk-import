@@ -8,7 +8,7 @@ from rest_framework import serializers
 
 
 class RecordSerializer(serializers.Serializer):
-    clinic_id = serializers.RegexField(r"^[A-Za-z0-9_-]{1,64}$")
+    clinic_id = serializers.CharField(max_length=255)  # opaque id, format unknown (A2)
     source_id = serializers.CharField(max_length=255)
 
 
@@ -21,7 +21,8 @@ class ClientSerializer(RecordSerializer):
     )
 
     def validate_email(self, value):
-        # "" and null mean the same thing; store/compare as None.
+        # Needed: allow_blank=True lets "" through as "" (default=None only covers an
+        # omitted key). Map it to None so "", null and omitted compare equal on resend.
         return value or None
 
 
