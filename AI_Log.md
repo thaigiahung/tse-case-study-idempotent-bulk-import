@@ -222,3 +222,66 @@ A running record of how AI tools (Claude Code, Opus 5.5) were used on this case 
 - **Added test:** `test_batch_size_limit_is_configurable` (the limit is patched to 2: 3 records give 413, 2 give 207).
 
 **Propagated** by merging: #3 → #4 → #5 and #6, with no conflicts. Tests: 29 passed on PR #4, 31 passed on PR #6.
+
+---
+
+## Entry 7 — Is `/bulk` in the URL RESTful?
+
+**My prompt:**
+> Does having "/bulk" in the URL follow REST API best practice?
+
+**AI answer:** not strictly. In REST a URL names a resource, and `bulk` describes the call, not a resource. It is a common, pragmatic convention (Elasticsearch `_bulk`, Microsoft Graph `$batch`). The alternatives:
+- **(B)** POST an array to the collection: `POST /api/clients`.
+- **(C)** Model the import as a resource: `POST /api/client-imports`, then `GET /api/client-imports/{id}`. This is the most RESTful, and it fits progress reporting.
+
+A per-record idempotent `PUT` would be too slow for migration runs.
+
+**My decision:** keep `/bulk` for this submission. Renaming now would mean changing tests and docs after PRs #2–#4 were merged, for a cosmetic gain. The README now explains the choice under design decisions and lists option C under "What I would do next".
+
+---
+
+## Entry 8 — Part 2 reply: check against the code, and make it sound human
+
+**My prompt:**
+> I merged #5. Check whether the Part 2 reply matches the current code base. Your reply sounds very AI; rephrase it in a human tone. For question 2, "Will the notification be lost?", your answer assumes we will have the outbox pattern to prevent the loss. With the current implementation, is that still true?
+
+**Check against the code:**
+| Question | The reply said | The code does | Match? |
+|---|---|---|---|
+| 1. What does the tool get back? | 201 `created` inside the batch response | Yes, a 207 batch response with 201 for that record | ✅ |
+| 2. Will it be lost? | "No", because of the outbox | **There is no notification code and no outbox** | ❌ |
+| 3. Rerun? | 200 `existed` with the same id, or 409 `conflict` with no write | Yes | ✅ |
+
+**My correction:** the AI answered "No, it won't be lost", based on a design that was never built. With a plain save-then-call setup, which is what the brief describes, a failed call **is** lost. A rerun does not recover it, because the client then already exists, returns `existed`, and nothing triggers the call again. That is the honest answer, and it is also the strongest argument for the outbox.
+
+**What changed:**
+- Rewrote `docs/part2-reply.md` in a plainer, more human tone: shorter sentences, no "short version" or "honest caveat" phrases, no "think of it as" explanations.
+- The reply now says outright that no notification call exists today. It then explains the risk of a plain save-then-call setup, and the outbox as the planned fix.
+
+**`/code-review high` on the rewrite** found 6 issues, all fixed:
+- *Important:* "a rerun doesn't create anyone new" was wrong. Records that failed the first time are created on the rerun and do get an email.
+- *Important:* the rewrite had dropped the unique id per note that the email team needs to spot repeats (a fix from the first review).
+- *Important:* Q1 claimed 201 unconditionally. The current code runs the whole batch in one transaction, so a call made during the import would come before the commit, and an HTTP exception would abort the batch. The reply now says the call happens only after the whole batch is saved, and its failure doesn't change the results.
+- *Important:* "nothing gets dropped" was too strong. Flagged notes are now resent by our team, and a rerun won't bring them back.
+- *Nit:* the intro now says plainly that no call exists yet.
+- *Nit:* the README's AI section is updated to match the new reply.
+
+---
+
+## Entry 9 — Part 2: answer only what was asked
+
+**My prompt:**
+> The paragraph on how we'd prevent the loss (outbox, retries, flagging, a unique id per email) is redundant. They asked whether the notification is lost, not how we prevent it, so it should go to "What I would do next". Same for the question about whether existing clients need a welcome email.
+
+**What changed** (this supersedes the reply described in Entry 8):
+- `docs/part2-reply.md` now only answers the team's three questions (252 words). The intro says no notification call exists yet. Q2 says a plain "save, then call" can lose the notification for good.
+- The prevention design moved into one README "What I would do next" item: the outbox in the same transaction, a worker with retries, flagged tasks resent by our team, and a unique id per task so the email service can ignore repeats. The welcome-email question to the clinics is a separate item.
+- `docs/architecture.md` §9 is marked "target design, not built".
+
+**`/code-review high`** found 6 issues, all fixed:
+- *Important:* this log's Entry 8 still described the outbox paragraph inside the reply. This entry corrects that.
+- *Important:* Q3 said newly created clients "get" a welcome email, which contradicts Q2, where the call can fail. It now says we only *make the call* for new clients.
+- *Nit:* Q1 now says the batch response is 207, with `created` (201) for that client.
+- *Nit:* Q3 now uses the API's exact values: `existed`, and `failed` with code `conflict`.
+- *Nit:* architecture §9 still claimed "not lost". It now carries the "target design, not built" note.
+- *Nit:* "Entry 7 is missing". It was real: PR #5 was merged a moment before the `/bulk` commit (README note + Entry 7) was pushed, so that commit never reached `main`. It is now merged into this PR.

@@ -274,6 +274,8 @@ python -m pytest
 
 ## 9. Part 2 outline (notification after client creation)
 
+> **Target design, not built.** The prototype makes no notification call and has no outbox. With a plain "save, then call", a failed call is lost, and a rerun cannot recover it. The reply actually sent (`docs/part2-reply.md`) says this. The outbox below is listed in the README under "What I would do next".
+
 - **What the tool gets back:** the normal per-record result, 201 `created` with the id. The client *is* saved, and the notification is a follow-up job, not part of the import result. A notification failure never turns a record into `failed`.
 - **Mechanism, transactional outbox:** in the same DB transaction that creates the client, we also save an "outbox" row ("send welcome email for client 17"). Both are saved or neither. A background worker sends pending rows and marks them sent.
 - **Will it be lost? No.** A failed call leaves the row pending, and the worker retries with backoff. After N failures it is flagged for a person. A server crash does not lose it either, because the row is in the database.
