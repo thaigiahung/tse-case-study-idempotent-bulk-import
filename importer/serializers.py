@@ -2,6 +2,8 @@ from rest_framework import serializers
 
 # Plain Serializers, NOT ModelSerializers: a ModelSerializer would add a
 # unique-together validator that rejects every legitimate resend.
+# Optional fields default to None, so an omitted key, null and "" all
+# validate to the same value and compare equal on resend.
 # DRF CharFields trim whitespace and reject blanks by default.
 
 
@@ -14,7 +16,8 @@ class ClientSerializer(RecordSerializer):
     first_name = serializers.CharField(max_length=255)
     last_name = serializers.CharField(max_length=255)
     email = serializers.EmailField(
-        required=False, allow_null=True, allow_blank=True, max_length=254
+        required=False, default=None, allow_null=True, allow_blank=True,
+        max_length=254
     )
 
     def validate_email(self, value):
@@ -25,5 +28,5 @@ class ClientSerializer(RecordSerializer):
 class PatientSerializer(RecordSerializer):
     name = serializers.CharField(max_length=255)
     species = serializers.CharField(max_length=100)
-    date_of_birth = serializers.DateField(required=False, allow_null=True)
+    date_of_birth = serializers.DateField(required=False, default=None, allow_null=True)
     owner_source_id = serializers.CharField(max_length=255)
