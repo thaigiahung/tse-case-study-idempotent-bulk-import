@@ -100,7 +100,7 @@ The concurrency tests run 8 threads against a file-based test database and check
 
 ## Part 2
 
-The reply to the Data Migration team about the welcome-email call is in [`docs/part2-reply.md`](docs/part2-reply.md). It is described, not built.
+The reply to the Data Migration team about the welcome-email call is in [`docs/part2-reply.md`](docs/part2-reply.md). The prototype sends no notifications. The reply explains that a plain "save, then call" approach can lose a notification, and that a rerun would not recover it because the client then already exists. It then describes the outbox I would build before notifications go live.
 
 ## Out of scope
 
@@ -132,7 +132,7 @@ Full log with prompts and decisions: [`AI_Log.md`](AI_Log.md). Design and review
 - **The Engineering Manager cut over-engineering from the plan:** a custom `serve` command, `select_for_update`, sorting of keys, a health endpoint, and 16 tests down to 9 must-have ones. Those became next steps.
 - **Code review changed the code:** a per-record savepoint (a DB error outside the INSERT would have aborted the whole transaction on PostgreSQL); omitted optional fields now equal `null` and `""`; malformed JSON returns the same JSON error envelope; trimmed keys are echoed back.
 - **Code review of the tests found a real gap:** a SQLite lock timeout returned Django's HTML 500 page. It is now a JSON 503 with `Retry-After`. I also made an empty `date_of_birth` mean "no value", like email, and moved `SECRET_KEY` and `DEBUG` to environment variables.
-- **The Part 2 draft overstated its guarantees.** Review made it say the design is described and not built, that a rare double send is possible, and that the email service must ignore repeated ids, which we still have to confirm.
+- **The Part 2 draft overstated its guarantees, twice.** The first review made it admit a rare double send and that the email service must ignore repeated ids, which we still have to confirm. Then I noticed it said a notification "is not lost" because of an outbox the code doesn't have. I had it rewritten in plainer language to say that today there is no call at all, that a plain "save, then call" can lose a notification for good (a rerun only returns `existed`), and that the outbox is what I would build.
 - **My own review of PR #2:** I asked for `clinic_id` to allow 255 characters (we don't know its format), and for `SECRET_KEY` to come out of the code. I also questioned whether the email `""`-to-`None` hook was needed. It was: without it, 2 tests fail, because DRF keeps `""` as `""` when `allow_blank=True`. Code review of that fix also made `clinic_id` free-form, read `ALLOWED_HOSTS` from the environment, and accept `DJANGO_DEBUG=true`.
 - **My review of PR #3:** I asked for the batch size limit to come from the environment. Code review of that change caught that a raised limit would be silently capped by Django's 2.5 MB request-body limit, and that `0` would reject every request. The body cap now scales with the limit, and a value below 1 stops the service at startup.
 - I re-ran the test suite and the README commands myself on a fresh virtual environment, and read the service code against the spec.

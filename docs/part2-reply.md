@@ -1,19 +1,24 @@
-**Re: MIG-2318 – what happens when the "welcome email" call fails**
+**Re: MIG-2318: what happens if the welcome email call fails**
 
-Hi Data Migration team,
+Hi all,
 
-Short version: your results stay the same, the notification is not lost, and a rerun is safe. One note first: this notification part is described here, not built, in the prototype, so what follows is the design.
+Good questions. To be upfront: the import service I built doesn't call the notification service at all yet. What follows is how I'd add it, and where the risks are.
 
-**1. If that call fails, what does our tool get back?**
-The normal result for that record: "created" (record code 201) with the new client's id, inside the usual batch response. The client really is saved, so a problem with the email service never turns a record into a failure. The notification is a follow-up job and is not part of the import result.
+**If the call fails, what does our tool get back?**
 
-**2. Will the notification be lost?**
-No. In the same save as the client, we also record a "send welcome email" task. Think of it as a to-do list saved together with the client: either both are saved or neither is. A background job works through the list and, if the email service is down, tries again with longer and longer waits. After repeated failures the task is flagged for our team to look at. Note that a rerun will not recreate a flagged task, so we would resend it from our side. Even a server crash does not lose it, because the task is stored with the client. One honest caveat: in rare cases an email could be sent twice, for example if the server stops right after sending. To cover this, each task carries a unique id and we need the email service to ignore repeats of it. We will confirm that with them.
+The same as if nothing went wrong: that client comes back as "created" (201) with its new id. The call would only happen after the whole batch is saved, and a failure there won't change your results. If we reported the record as failed, your tool would retry a client that is actually fine.
 
-**3. What happens when we rerun the batch?**
-Clients that already exist come back as "already existed" (record code 200) with the same id. If your data differs from what we stored, you get "conflict" (409) and the saved client stays untouched. Only newly created clients create a notification task, so a rerun does not by itself cause a second welcome email.
+**Will the notification be lost?**
 
-**One question for you:** migrated clients are existing customers, so should they get a "welcome" email at all? I suggest we switch notifications off during migration, and agree that with the clinics.
+With a simple "save the client, then call the service" setup, yes, it can be. If the call fails, or our server restarts at the wrong moment, nothing remembers that the email still has to go out. Rerunning the batch won't fix it either: the client already exists by then, so we don't create it again and the call never happens.
 
-Best,
-Hung, Technical Support
+So I'd do it differently. When we save a client, we also save a short "send welcome email" note in the same step, so we never have one without the other. A background job sends these notes and tries again when the email service is down. If one keeps failing, it gets flagged and our team resends it. A rerun won't bring it back, for the same reason as above. Very rarely an email could go out twice, so each note has its own id and we'll ask the email team to ignore repeats of it. We still need to confirm they can.
+
+**What happens when we rerun the batch?**
+
+Clients we already have come back as "already existed" (200) with the same id as before, so you won't get duplicates. If what you send differs from what we have, you get "conflict" (409) and we leave the saved client alone. Only clients that are created for the first time get a welcome email, for example ones that failed in the earlier run. A rerun doesn't email anyone a second time.
+
+One thing worth checking with the clinics: these are existing customers, so do they need a welcome email at all? I'd suggest keeping notifications off during the migration.
+
+Thanks,
+Hung
