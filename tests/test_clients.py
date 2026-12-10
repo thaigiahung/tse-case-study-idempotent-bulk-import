@@ -122,3 +122,11 @@ def test_non_object_record_fails_only_that_record(post_clients, make_client):
     assert [r["status_code"] for r in results] == [201, 400, 201]
     assert results[1]["error"]["code"] == "validation_error"
     assert Client.objects.count() == 2
+
+
+def test_batch_size_limit_is_configurable(post_clients, make_client, monkeypatch):
+    """T3: the limit comes from IMPORT_MAX_BATCH_SIZE (here patched to 2): 3 records -> 413, 2 -> 207."""
+    monkeypatch.setattr("importer.services.MAX_BATCH_SIZE", 2)
+    assert post_clients([make_client(f"C-{i}") for i in range(3)]).status_code == 413
+    assert Client.objects.count() == 0
+    assert post_clients([make_client(f"C-{i}") for i in range(2)]).status_code == 207
