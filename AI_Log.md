@@ -285,3 +285,22 @@ A per-record idempotent `PUT` would be too slow for migration runs.
 - *Nit:* Q3 now uses the API's exact values: `existed`, and `failed` with code `conflict`.
 - *Nit:* architecture §9 still claimed "not lost". It now carries the "target design, not built" note.
 - *Nit:* "Entry 7 is missing". It was real: PR #5 was merged a moment before the `/bulk` commit (README note + Entry 7) was pushed, so that commit never reached `main`. It is now merged into this PR.
+
+---
+
+## Entry 10 — Part 2: add the planned fix and the welcome-email suggestion back
+
+**My prompt:**
+> Add the reply about the planned fix and about not sending welcome emails to migrated owners back.
+
+**My decision:** I changed my mind on Entry 9. The reply should still say *what happens* first, but a team that hears "yes, it can be lost" will ask straight away what we'll do about it. So the reply now answers each question honestly first, then adds:
+- after Q2, one paragraph on the fix before notifications go live: a task saved in the same step as the client, a background job that retries, failed tasks flagged and resent by us (a rerun won't bring them back), and a unique id per task so a rare repeat can be skipped, which we still need to confirm with the email team;
+- at the end, the suggestion not to send welcome emails to migrated owners at all.
+
+Both items also stay in the README's "What I would do next".
+
+**`/code-review high`** found 4 issues, all fixed:
+- *Important:* the README's AI section still said the two paragraphs had been moved out; it now says they were moved out and then put back, and why.
+- *Nit:* the "keep welcome emails off" suggestion read as contradicting the planned fix. The closing now says everything above only matters if the clinics want the emails.
+- *Nit:* Q1 said the call happens right after the batch is saved, which doesn't hold once a background job sends the email. It now says the email is sent separately from the import.
+- *Nit:* "in the same step" was vague; it now says the task and the client are both saved or neither is.
