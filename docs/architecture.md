@@ -38,7 +38,7 @@ Rule: a clinic must never end up with the same client or patient twice, however 
 ```
 Client
   id            BigAutoField PK         -- the "Provet id" returned to the tool
-  clinic_id     CharField(64)
+  clinic_id     CharField(255)
   source_id     CharField(255)
   first_name    CharField(255)
   last_name     CharField(255)
@@ -50,7 +50,7 @@ Client
 
 Patient
   id            BigAutoField PK
-  clinic_id     CharField(64)
+  clinic_id     CharField(255)
   source_id     CharField(255)
   name          CharField(255)
   species       CharField(100)
