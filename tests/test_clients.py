@@ -92,3 +92,18 @@ def test_empty_email_is_normalised_to_null(post_clients, make_client):
     client = Client.objects.get(id=response.json()["results"][0]["id"])
     assert client.email is None
     assert client.first_name == "Aino"
+
+
+def test_malformed_json_is_400(api):
+    """T3: an unparseable body is an envelope error -> 400, nothing written."""
+    response = api.post("/api/clients/bulk", "{not json", content_type="application/json")
+    assert response.status_code == 400
+    assert Client.objects.count() == 0
+
+
+def test_non_object_record_fails_only_that_record(post_clients, make_client):
+    """T2: a record that is not an object -> 400 validation_error; neighbours still created."""
+    results = post_clients([make_client("C-1"), "oops", make_client("C-2")]).json()["results"]
+    assert [r["status_code"] for r in results] == [201, 400, 201]
+    assert results[1]["error"]["code"] == "validation_error"
+    assert Client.objects.count() == 2
