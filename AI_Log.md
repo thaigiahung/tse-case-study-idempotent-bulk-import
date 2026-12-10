@@ -83,3 +83,74 @@ A running record of how AI tools (Claude Code, Opus 5.5) were used on this case 
 - New SHOULD test T16: two concurrent requests with different data for the same key give exactly one 201 and one 409.
 
 ---
+
+---
+
+## Entry 3 — Commit the plan, then build with parallel Sonnet subagents
+
+**My prompt:**
+> Commit and push everything before starting. Then use subagents with the Sonnet 5.5 model to implement. We can use several subagents, each taking its own task, if the tasks are independent.
+
+**What the AI did:**
+- Committed and pushed the design docs and this log to `main` (`5272c3f`).
+- Split the work so the agents could run in parallel. The build is a chain (scaffold → models → service → API), but the tests and the Part 2 reply do not depend on the code, so a fixed **contract** lets them start at the same time.
+  - **Agent A (core, Sonnet):** two stacked PRs. PR1 `feat/scaffold-models` (into main): scaffold, settings, models, migration, serializers. PR2 `feat/import-api` (into PR1): service and views.
+  - **Agent B (tests, Sonnet, separate worktree):** writes the tests **from the spec, not from A's code**, so they check the code independently. It does not change implementation code or weaken a test to make it pass; it reports implementation bugs instead. It runs the tests once A's branch exists, then PR3 `test/import-tests` (into PR2).
+  - **Agent C (Part 2, Sonnet, separate worktree):** `docs/part2-reply.md`, PR4 `docs/part2-reply` (into main).
+- **The contract:**
+  - module and URL names
+  - the result JSON
+  - a `find_existing()` hook that the deterministic race test (T13) can monkeypatch
+  - the rule that the re-fetch after an `IntegrityError` does not use that hook
+- **Each PR follows the D5 workflow:** commit, run `/code-review high`, fix the findings, then push and open the PR. The agents don't merge.
+- The agents don't edit AI_Log.md. They report their code-review findings to me, and I log them here, so the branches don't conflict.
+
+**Agent results / code-review findings:**
+
+**Agent C, Part 2 reply: PR #1** (`docs/part2-reply`, 369 words). `/code-review high` found 5 issues, all fixed:
+- *Important:* the reply said "the email service ignores repeats" as a fact. It now says each task has a unique id, that we need the email service to ignore repeats, and that we will confirm this with them.
+- *Important:* the reply presented the design as if it were built. The "described, not built" note moved to the opening paragraph.
+- *Nit:* "a rerun never sends a second email" contradicted the rare double-send caveat. It now says a rerun "does not by itself cause" a second email.
+- *Nit:* the codes 201, 200 and 409 are now called record codes inside the usual batch response (HTTP 207).
+- *Nit:* "flagged for a person" now names an owner (our team) and how it is recovered (we resend it from our side).
+
+**Agent B, tests (written before the implementation existed):** commit `abe5728` on `test/import-tests`, not pushed yet. Covers all 10 MUST tests (T1–T4, T7, T8, T10, T11, T13, T14) and all 4 SHOULD tests (T6, T12, T15, T16). It added a few extras: the email `""` vs omitted case (A7), a T14 change to several fields, a T7 variant for patients, and a bad-date check.
+- The concurrency tests use 8 threads with a barrier, 5 iterations with 4 keys per batch, and close each thread's DB connection.
+- Assumptions it stated: every bad envelope (null, string or dict `records`) gives 400; `fields` names are sorted; T13 patches the pre-select for the whole request.
+
+**Agent A, core: PR #2** (`feat/scaffold-models` into main) and **PR #3** (`feat/import-api` into PR #2). It reported no deviations from the contract.
+- `/code-review high` on PR #2:
+  - *Fixed:* an omitted optional field behaved differently from `null` or `""`. Omitted fields now default to None.
+  - *Rejected, with reasons:* auth and settings hardening (out of scope), the limits of SQLite IMMEDIATE (a spec decision), future dates of birth (not in the spec), splitting `requirements.txt` (fixed by the contract), missing tests (owned by Agent B).
+- `/code-review high` on PR #3:
+  - *Fixed:* each record now runs inside its own savepoint. Without it, a DB error outside the INSERT would abort the outer transaction on Postgres.
+  - *Fixed:* results now echo the trimmed keys.
+  - *Fixed:* malformed JSON now returns 400 in the same `{"error": ...}` shape.
+  - *Rejected:* returning 503 on a lock timeout, auth, and a body-size limit (all out of scope).
+- Smoke test against a real `runserver`: 201 then 200 with the same ids; 409 with the changed fields; 422 for a missing owner; 413 for a batch that is too large; 8 threads posting the same 200-record batch gave exactly one row per key, every thread saw the same ids, and there were no "database is locked" errors.
+- Behaviour to note: a resend that **omits** `email` for a client stored with an email gives 409 (omitted means None, and None differs from the stored email).
+
+**Agent B, tests: PR #4** (`test/import-tests` into PR #3).
+- It rebased onto A's branch and **every test passed on the first run, with no test changes**: 26 passed in each of 3 runs, and the concurrency tests did not flake. Written from the spec alone, the tests matched A's code from the start.
+- `/code-review high` on the tests:
+  - *Fixed:* added tests for a malformed JSON body and a non-object record.
+  - *Fixed:* in the concurrency helper, a failing worker now calls `barrier.abort()`, so the real error is reported instead of 8 timeouts.
+  - Result: 28 passed. I re-ran the suite myself: 28 passed in 4.42s.
+  - *Rejected:* a test for the DB-error 500 path, and a race test for patients.
+- Implementation issues B found (it did not touch the implementation):
+  - **Important:** a SQLite lock timeout on the outer transaction is not caught. The tool would get Django's HTML 500 page instead of the retryable JSON 500/503 that the spec promises.
+  - *Open question:* an empty `date_of_birth` (`""`) is rejected with 400, while an empty `email` is accepted as None.
+  - *Nits:* an extra owner query per existing patient; the redundant `record`/`data` argument; hard-coded `SECRET_KEY` and `DEBUG=True`.
+
+**Orchestrator's own check:** I re-ran the suite (28 passed) and read `importer/services.py` myself. It matches the spec. I found the same two cleanups as the review: `data` is passed twice, and the owner check costs an extra query.
+
+---
+
+## Entry 4 — Fix the review findings and draft the README
+
+**My prompt:**
+> Yes, fix both and draft the README in parallel.
+
+**Decision:** fix the lock-timeout response, so the tool gets a JSON 503 with `Retry-After` instead of Django's HTML page. Accept an empty `date_of_birth` as None, consistent with `email`. Include the three cleanups. Two Sonnet agents run in parallel:
+- **Agent D (fixes):** PR `fix/review-findings`, into PR #4.
+- **Agent E (README + AI log):** PR `docs/readme`, into PR #4.
